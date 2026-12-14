@@ -11,7 +11,9 @@ The storage layer is the same in both modes. Only the part that answers "who own
 
 **Live demo:** https://blockshare-e16c.onrender.com — sign in as `alice`, `bob` or `charlie` with the password `blockshare123`. The demo runs on Render's free tier, so the first request after a quiet period can take up to a minute while the service wakes up, and demo data is reset whenever it restarts.
 
-[![CI](https://github.com/PragnyaKhandelwal/BlockShare/actions/workflows/ci.yml/badge.svg)](https://github.com/PragnyaKhandelwal/BlockShare/actions/workflows/ci.yml)
+[![CI](https://github.com/PragnyaKhandelwal/BlockShare/actions/workflows/ci.yml/badge.svg)](https://github.com/PragnyaKhandelwal/BlockShare/actions/workflows/ci.yml) [![Easy issues](https://img.shields.io/github/issues/PragnyaKhandelwal/BlockShare/easy?label=easy%20issues&color=0e8a16)](https://github.com/PragnyaKhandelwal/BlockShare/labels/easy) [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**Want to contribute?** BlockShare is a project in **[OSDC Winter of Code 2026](https://woc.osdc.dev)** (15 Dec 2026 – 1 Jan 2027). Read [CONTRIBUTING.md](CONTRIBUTING.md) to get set up, then pick an [`easy` issue](https://github.com/PragnyaKhandelwal/BlockShare/labels/easy).
 
 ## About the project
 
@@ -202,6 +204,10 @@ python manage.py test tests            # protocol, cluster, services, API, pages
 | `cli/` | command-line client that works without the web server |
 | `docs/` | course reports and the demo walkthrough |
 | `tests/` | Python test suite |
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the project layout, how to claim an issue and how pull requests are reviewed. Issues for OSDC Winter of Code are labelled `easy`, `medium` or `hard`, and are claimed on [woc.osdc.dev](https://woc.osdc.dev). [`easy`](https://github.com/PragnyaKhandelwal/BlockShare/labels/easy) issues are the best starting points. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md). To report a security problem, see [SECURITY.md](SECURITY.md).
 
 ## License
 

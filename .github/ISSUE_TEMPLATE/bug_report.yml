@@ -1,0 +1,71 @@
+name: Bug report
+description: Something does not work as expected
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug. Please search [existing issues](https://github.com/PragnyaKhandelwal/BlockShare/issues) first.
+        **Security problems must not be reported here**: follow [SECURITY.md](https://github.com/PragnyaKhandelwal/BlockShare/blob/main/SECURITY.md) instead.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: A clear description of the bug.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Sign in as alice
+        2. Upload a file named ...
+        3. Click ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect to happen?
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Coordination mode
+      options:
+        - Conventional (Django)
+        - Blockchain
+        - Both
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: setup
+    attributes:
+      label: How are you running BlockShare?
+      options:
+        - python scripts/dev.py
+        - docker compose
+        - Single Docker image
+        - The live demo
+        - Other (describe below)
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Python and Node.js versions, and browser if relevant.
+      placeholder: Windows 11, Python 3.12.4, Node 20.11, Chrome 131
+  - type: input
+    id: commit
+    attributes:
+      label: Commit
+      description: Output of `git rev-parse --short HEAD`, if running from source.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs and screenshots
+      description: Paste the full error output or traceback. It is formatted as code automatically.
+      render: shell
