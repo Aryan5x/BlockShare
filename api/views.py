@@ -168,7 +168,8 @@ class FileViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destr
         ser.is_valid(raise_exception=True)
         try:
             file, _ = self._file(pk)
-            share = services.share(request.user, file, ser.validated_data["username"], ser.validated_data["permission"])
+            share = services.share(request.user, file, ser.validated_data["username"],
+                                   ser.validated_data["permission"], ser.validated_data.get("expires_at"))
         except (services.ServiceError, CoordinationError) as exc:
             return _error(exc)
         return Response(s.ShareSerializer(share).data)

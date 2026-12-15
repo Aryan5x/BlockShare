@@ -9,6 +9,7 @@ used for display (names, sizes, chunk maps).
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timezone as dt_timezone
 
 from django.db import transaction
 from django.utils import timezone
@@ -179,15 +180,18 @@ def _reconcile(chain, c: Contracts, f: StoredFile):
             v.tx_hash = _hex(receipt.transactionHash)
             v.save(update_fields=["tx_hash"])
 
-    users, perms = c.sharing.functions.getGrantees(fid).call()
+    users, perms, _ = c.sharing.functions.getGrantees(fid).call()
     on_chain = {u.lower(): PERM_FROM_CHAIN[p] for u, p in zip(users, perms)}
     wanted = {}
     for share in f.shares.select_related("user"):
+        if share.expires_at and share.expires_at <= timezone.now():
+            continue  # lapsed grants are not re-anchored; anchoring a past expiry would revert
         wanted[ensure_wallet(share.user).eth_address.lower()] = (share, share.permission)
     for addr, (share, perm) in wanted.items():
         if on_chain.get(addr) != perm:
+            expires_ts = int(share.expires_at.timestamp()) if share.expires_at else 0
             chain.transact(owner_acct, c.sharing.functions.shareFile(fid, share.user.profile.eth_address,
-                                                                     PERM_TO_CHAIN[perm]),
+                                                                     PERM_TO_CHAIN[perm], expires_ts),
                            contract="FileSharing", function="shareFile", user=f.owner, file=f)
     for addr in on_chain:
         if addr not in wanted:
@@ -257,14 +261,21 @@ class BlockchainCoordinator(Coordinator):
         version.save(update_fields=["tx_hash"])
 
     @timed("share_file")
-    def share_file(self, owner, file, grantee, permission):
+    def share_file(self, owner, file, grantee, permission, expires_at=None):
         fid = self._anchored(file)
         grantee_addr = ensure_wallet(grantee).eth_address
-        receipt = self._tx(owner, self.c.sharing.functions.shareFile(fid, grantee_addr, PERM_TO_CHAIN[permission]),
+        if expires_at and expires_at.microsecond:
+            # The contract stores unix seconds; drop microseconds so the DB mirror
+            # and the on-chain grant read back identical.
+            expires_at = expires_at.replace(microsecond=0)
+        expires_ts = int(expires_at.timestamp()) if expires_at else 0  # 0 on-chain = never expires
+        receipt = self._tx(owner, self.c.sharing.functions.shareFile(fid, grantee_addr,
+                                                                     PERM_TO_CHAIN[permission], expires_ts),
                            "FileSharing", "shareFile", file)
         share, _ = Share.objects.update_or_create(
             file=file, user=grantee,
-            defaults={"permission": permission, "granted_by": owner, "tx_hash": _hex(receipt.transactionHash)},
+            defaults={"permission": permission, "granted_by": owner, "expires_at": expires_at,
+                      "tx_hash": _hex(receipt.transactionHash)},
         )
         return share
 
@@ -350,11 +361,12 @@ class BlockchainCoordinator(Coordinator):
         fid = self._anchored(file)
         owner, name, latest, created, deleted = self.c.registry.functions.getFile(fid).call()
         self._refresh_owner(file, owner)
-        users, perms = self.c.sharing.functions.getGrantees(fid).call()
+        users, perms, expiries = self.c.sharing.functions.getGrantees(fid).call()
         grants = []
-        for u, p in zip(users, perms):
+        for u, p, e in zip(users, perms, expiries):
             account = user_for_address(u)
-            grants.append((account.username if account else u, PERM_FROM_CHAIN[p]))
+            expires_at = datetime.fromtimestamp(e, tz=dt_timezone.utc) if e else None
+            grants.append((account.username if account else u, PERM_FROM_CHAIN[p], expires_at))
         return {
             "source": self.source,
             "owner": (user_for_address(owner).username if user_for_address(owner) else owner),

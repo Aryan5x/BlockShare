@@ -122,13 +122,15 @@
     <form method="post" action="{% url 'file_share' file.pk %}" class="row">{% csrf_token %}
       <div><label>User</label><input list="userlist" type="text" name="username" required placeholder="bob"></div>
       <div><label>Permission</label><select name="permission"><option value="read">Read</option><option value="write">Read / Write</option></select></div>
+      <div><label>Expires (optional)</label><input type="datetime-local" name="expires_at"></div>
       <button class="btn primary"><svg class="ic sm"><use href="#i-share"/></svg>Share{% if system.blockchain_enabled %} (sign tx){% endif %}</button>
     </form>
+    <p class="muted small">Leave the expiry empty to grant access forever; a date makes the grant lapse automatically for both coordinators.</p>
     <datalist id="userlist">{% for u in users %}<option value="{{ u.username }}">{% endfor %}</datalist>
     {% endif %}
     <div class="table-wrap" style="margin-top:12px"><table>
       <thead><tr><th>Shared users</th><th>Permission</th><th></th></tr></thead>
-      <tbody>{% for g in state.grants %}<tr><td><div class="file-cell" style="min-width:0;gap:10px"><span class="avatar" style="width:28px;height:28px;font-size:12px;box-shadow:none">{{ g.0|slice:":1" }}</span><strong>{{ g.0 }}</strong></div></td><td><span class="badge {{ g.1 }}">{{ g.1 }}</span></td>
+      <tbody>{% for g in state.grants %}<tr><td><div class="file-cell" style="min-width:0;gap:10px"><span class="avatar" style="width:28px;height:28px;font-size:12px;box-shadow:none">{{ g.0|slice:":1" }}</span><strong>{{ g.0 }}</strong></div></td><td><span class="badge {{ g.1 }}">{{ g.1 }}</span>{% if g.2 %} <span class="muted small">until {{ g.2|date:"N j, Y H:i" }}</span>{% endif %}</td>
         <td>{% if perm == "owner" %}<form method="post" action="{% url 'file_revoke' file.pk %}" class="inline">{% csrf_token %}<input type="hidden" name="username" value="{{ g.0 }}"><button class="btn sm danger">Revoke</button></form>{% endif %}</td></tr>
       {% empty %}<tr><td colspan="3">Not shared with anyone.</td></tr>{% endfor %}</tbody>
     </table></div>

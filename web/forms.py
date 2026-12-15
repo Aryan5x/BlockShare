@@ -29,6 +29,12 @@ class RenameForm(forms.Form):
 class ShareForm(forms.Form):
     username = forms.CharField(max_length=150)
     permission = forms.ChoiceField(choices=[("read", "Read"), ("write", "Read / Write")])
+    # <input type="datetime-local"> posts "YYYY-MM-DDTHH:MM"; blank keeps the grant forever.
+    expires_at = forms.DateTimeField(
+        required=False,
+        widget=forms.DateTimeInput(attrs={"type": "datetime-local"}),
+        input_formats=["%Y-%m-%dT%H:%M", "%Y-%m-%dT%H:%M:%S"],
+    )
 
 
 class UsernameForm(forms.Form):

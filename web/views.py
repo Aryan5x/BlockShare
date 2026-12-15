@@ -438,7 +438,10 @@ def file_share(request, pk):
         messages.error(request, "Invalid share request.")
         return redirect("file_detail", pk=pk)
     u, p = form.cleaned_data["username"], form.cleaned_data["permission"]
-    return _action(request, pk, lambda f: services.share(request.user, f, u, p), f"Shared with {u} ({p}).")
+    expires_at = form.cleaned_data.get("expires_at")
+    note = f" until {expires_at}" if expires_at else ""
+    return _action(request, pk, lambda f: services.share(request.user, f, u, p, expires_at),
+                   f"Shared with {u} ({p}){note}.")
 
 
 @login_required

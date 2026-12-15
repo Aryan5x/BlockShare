@@ -13,15 +13,21 @@ interface IFileRegistry {
 contract FileSharing {
     enum Permission { NONE, READ, WRITE, OWNER }
 
+    /// @dev expiresAt is unix seconds; 0 means the grant never expires.
+    struct Grant {
+        Permission permission;
+        uint64 expiresAt;
+    }
+
     IFileRegistry public immutable registry;
 
-    mapping(bytes32 => mapping(address => Permission)) private grants;
+    mapping(bytes32 => mapping(address => Grant)) private grants;
     mapping(bytes32 => address[]) private granteeList;
     mapping(bytes32 => mapping(address => bool)) private granteeListed;
     mapping(address => bytes32[]) private sharedWith;
     mapping(address => mapping(bytes32 => bool)) private sharedListed;
 
-    event AccessGranted(bytes32 indexed fileId, address indexed owner, address indexed grantee, Permission permission);
+    event AccessGranted(bytes32 indexed fileId, address indexed owner, address indexed grantee, Permission permission, uint64 expiresAt);
     event AccessRevoked(bytes32 indexed fileId, address indexed owner, address indexed grantee);
 
     modifier onlyFileOwner(bytes32 fileId) {
@@ -37,12 +43,15 @@ contract FileSharing {
     // ------------------------------------------------------------------ writes
 
     /// @notice Grant (or change) READ (1) / WRITE (2) access to `grantee`.
-    function shareFile(bytes32 fileId, address grantee, Permission permission) public onlyFileOwner(fileId) {
+    ///         `expiresAt` is unix seconds; 0 keeps the grant forever, a future
+    ///         timestamp makes it lapse automatically.
+    function shareFile(bytes32 fileId, address grantee, Permission permission, uint64 expiresAt) public onlyFileOwner(fileId) {
         require(grantee != address(0), "FileSharing: grantee is the zero address");
         require(grantee != msg.sender, "FileSharing: owner already has full access");
         require(permission == Permission.READ || permission == Permission.WRITE, "FileSharing: invalid permission");
+        require(expiresAt == 0 || expiresAt > block.timestamp, "FileSharing: expiry is in the past");
 
-        grants[fileId][grantee] = permission;
+        grants[fileId][grantee] = Grant(permission, expiresAt);
         if (!granteeListed[fileId][grantee]) {
             granteeListed[fileId][grantee] = true;
             granteeList[fileId].push(grantee);
@@ -51,17 +60,17 @@ contract FileSharing {
             sharedListed[grantee][fileId] = true;
             sharedWith[grantee].push(fileId);
         }
-        emit AccessGranted(fileId, msg.sender, grantee, permission);
+        emit AccessGranted(fileId, msg.sender, grantee, permission, expiresAt);
     }
 
     function updatePermission(bytes32 fileId, address grantee, Permission permission) external {
-        require(grants[fileId][grantee] != Permission.NONE, "FileSharing: no existing grant");
-        shareFile(fileId, grantee, permission);
+        require(grants[fileId][grantee].permission != Permission.NONE, "FileSharing: no existing grant");
+        shareFile(fileId, grantee, permission, grants[fileId][grantee].expiresAt);
     }
 
     function revokeAccess(bytes32 fileId, address grantee) external onlyFileOwner(fileId) {
-        require(grants[fileId][grantee] != Permission.NONE, "FileSharing: no existing grant");
-        grants[fileId][grantee] = Permission.NONE;
+        require(grants[fileId][grantee].permission != Permission.NONE, "FileSharing: no existing grant");
+        grants[fileId][grantee] = Grant(Permission.NONE, 0);
         emit AccessRevoked(fileId, msg.sender, grantee);
     }
 
@@ -70,7 +79,8 @@ contract FileSharing {
     function checkPermission(bytes32 fileId, address user) public view returns (Permission) {
         if (!registry.exists(fileId)) return Permission.NONE;
         if (registry.ownerOf(fileId) == user) return Permission.OWNER;
-        return grants[fileId][user];
+        Grant memory g = grants[fileId][user];
+        return _active(g) ? g.permission : Permission.NONE;
     }
 
     function canRead(bytes32 fileId, address user) external view returns (bool) {
@@ -82,21 +92,30 @@ contract FileSharing {
         return p == Permission.WRITE || p == Permission.OWNER;
     }
 
-    /// @notice Active grants of a file (excludes revoked users).
-    function getGrantees(bytes32 fileId) external view returns (address[] memory users, Permission[] memory permissions) {
+    /// @notice Raw grant record, even when it has already lapsed. The app uses
+    ///         this to display expiries; access decisions use checkPermission.
+    function getGrant(bytes32 fileId, address user) external view returns (Permission permission, uint64 expiresAt) {
+        Grant memory g = grants[fileId][user];
+        return (g.permission, g.expiresAt);
+    }
+
+    /// @notice Active grants of a file (excludes revoked and expired users).
+    function getGrantees(bytes32 fileId) external view returns (address[] memory users, Permission[] memory permissions, uint64[] memory expiries) {
         address[] storage all = granteeList[fileId];
         uint256 count;
         for (uint256 i = 0; i < all.length; i++) {
-            if (grants[fileId][all[i]] != Permission.NONE) count++;
+            if (_active(grants[fileId][all[i]])) count++;
         }
         users = new address[](count);
         permissions = new Permission[](count);
+        expiries = new uint64[](count);
         uint256 j;
         for (uint256 i = 0; i < all.length; i++) {
-            Permission p = grants[fileId][all[i]];
-            if (p != Permission.NONE) {
+            Grant memory g = grants[fileId][all[i]];
+            if (_active(g)) {
                 users[j] = all[i];
-                permissions[j] = p;
+                permissions[j] = g.permission;
+                expiries[j] = g.expiresAt;
                 j++;
             }
         }
@@ -118,6 +137,10 @@ contract FileSharing {
     }
 
     function _activeGrant(bytes32 fileId, address user) private view returns (bool) {
-        return registry.exists(fileId) && registry.ownerOf(fileId) != user && grants[fileId][user] != Permission.NONE;
+        return registry.exists(fileId) && registry.ownerOf(fileId) != user && _active(grants[fileId][user]);
+    }
+
+    function _active(Grant memory g) private view returns (bool) {
+        return g.permission != Permission.NONE && (g.expiresAt == 0 || block.timestamp < g.expiresAt);
     }
 }

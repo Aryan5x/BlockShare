@@ -12,6 +12,7 @@ import requests
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TransactionTestCase, override_settings
+from django.utils.dateparse import parse_datetime
 from rest_framework.authtoken.models import Token
 from rest_framework.test import APIClient
 
@@ -464,6 +465,60 @@ class ConventionalModeTests(BaseCase):
                     "/transfers/", "/nodes/", "/architecture/", "/api/docs/"]:
             self.assertEqual(self.client.get(url).status_code, 200, url)
 
+    def test_shares_expire_automatically(self):
+        from datetime import timedelta
+
+        from coordination import get_coordinator
+        from django.utils import timezone
+        from files.models import Share
+
+        data = b"expiring report" * 100
+        f = self.upload(self.alice, data)
+
+        # a past expiry is refused before anything is granted
+        with self.assertRaisesMessage(services.ServiceError, "expiry must be in the future"):
+            services.share(self.alice, f, "bob", "read", timezone.now() - timedelta(minutes=1))
+        self.assertFalse(Share.objects.filter(file=f, user=self.bob).exists())
+
+        expires_at = timezone.now() + timedelta(hours=1)
+        services.share(self.alice, f, "bob", "read", expires_at)
+        self.assertEqual(services.read_all(self.bob, f), data)
+
+        # time passes: the grant lapses on its own, no cleanup job needed
+        Share.objects.filter(file=f, user=self.bob).update(expires_at=timezone.now() - timedelta(seconds=1))
+        with self.assertRaises(CoordinationError):
+            services.read_all(self.bob, f)
+        coord = get_coordinator()
+        self.assertEqual(coord.shared_files(self.bob), [])
+        self.assertEqual(coord.file_state(f)["grants"], [])
+
+        # no expiry = the grant survives the lapse of the other one
+        services.share(self.alice, f, "charlie", "write")
+        self.assertEqual(coord.file_state(f)["grants"], [("charlie", "write", None)])
+
+        # the web form accepts an expiry and confirms it back to the owner
+        self.client.force_login(self.alice)
+        local = timezone.localtime(timezone.now() + timedelta(days=1)).strftime("%Y-%m-%dT%H:%M")
+        r = self.client.post(f"/files/{f.pk}/share/", {"username": "bob", "permission": "read",
+                                                        "expires_at": local}, follow=True)
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, "until")  # the grant row shows when access ends
+        self.assertEqual(services.read_all(self.bob, f), data)
+
+        # REST API: optional expires_at, echoed back with the grant
+        token = Token.objects.create(user=self.alice)
+        api = APIClient()
+        api.credentials(HTTP_AUTHORIZATION=f"Token {token.key}")
+        api_expires = timezone.now() + timedelta(days=2)
+        r = api.post(f"/api/files/{f.pk}/share/", {"username": "bob", "permission": "read",
+                                                   "expires_at": api_expires.isoformat()}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(parse_datetime(r.json()["expires_at"]), api_expires)
+        r = api.post(f"/api/files/{f.pk}/share/", {"username": "bob", "permission": "read",
+                                                   "expires_at": (timezone.now() - timedelta(hours=1)).isoformat()},
+                     format="json")
+        self.assertEqual(r.status_code, 400)  # past expiry, nothing changed
+
 
 @unittest.skipUnless(chain_available(), f"no dev blockchain at {TEST_RPC}")
 @override_settings(BLOCKCHAIN_RPC_URL=TEST_RPC)
@@ -544,6 +599,66 @@ class BlockchainModeTests(BaseCase):
         f.refresh_from_db()
         self.assertTrue(f.on_chain)
         self.assertEqual(services.read_all(self.bob, f), b"made while chain was off" * 100)
+
+    def test_shares_expire_automatically(self):
+        from datetime import timedelta
+
+        from accounts.wallet import ensure_wallet
+        from coordination import get_coordinator
+        from coordination.blockchain import Contracts
+        from coordination.eth import get_chain, to_bytes32
+        from coordination.models import ChainTransaction
+        from django.utils import timezone
+        from core.models import SystemConfig
+        from files.models import Share
+
+        data = b"on-chain expiring" * 100
+        f = self.upload(self.alice, data)
+
+        # a past expiry is refused before a transaction is signed
+        with self.assertRaisesMessage(services.ServiceError, "expiry must be in the future"):
+            services.share(self.alice, f, "bob", "read", timezone.now() - timedelta(minutes=1))
+        self.assertFalse(ChainTransaction.objects.filter(file=f, function="shareFile").exists())
+
+        # whole seconds: the contract stores unix seconds, so the DB mirror matches exactly
+        expires_at = (timezone.now() + timedelta(hours=1)).replace(microsecond=0)
+        services.share(self.alice, f, "bob", "read", expires_at)
+        self.assertEqual(services.read_all(self.bob, f), data)
+        self.assertEqual(Share.objects.get(file=f, user=self.bob).expires_at, expires_at)
+        self.assertTrue(ChainTransaction.objects.filter(file=f, function="shareFile", ok=True).exists())
+
+        # the contract is the authority: getGrant returns the expiry the owner signed for
+        c = Contracts(get_chain(), SystemConfig.get())
+        grant = c.sharing.functions.getGrant(to_bytes32(f.chain_id), ensure_wallet(self.bob).eth_address).call()
+        self.assertEqual(grant, [1, int(expires_at.timestamp())])  # READ, unix seconds
+
+        # file_state surfaces the expiry to the UI exactly like in conventional mode
+        self.assertEqual(get_coordinator().file_state(f)["grants"], [("bob", "read", expires_at)])
+
+    def test_lapsed_grants_are_not_anchored_when_mode_returns(self):
+        from datetime import timedelta
+
+        from accounts.wallet import ensure_wallet
+        from coordination.blockchain import Contracts
+        from coordination.eth import get_chain, to_bytes32
+        from django.utils import timezone
+        from core.models import SystemConfig
+        from core.services import set_blockchain_mode
+        from files.models import Share
+
+        set_blockchain_mode(False)
+        f = self.upload(self.alice, b"lapsed while off chain" * 100)
+        services.share(self.alice, f, "bob", "read")  # forever -> must be anchored
+        services.share(self.alice, f, "charlie", "read", timezone.now() + timedelta(hours=1))
+        Share.objects.filter(file=f, user=self.charlie).update(expires_at=timezone.now() - timedelta(seconds=1))
+        set_blockchain_mode(True)
+        services.read_all(self.alice, f)  # reconcile anchors the conventional state
+
+        c = Contracts(get_chain(), SystemConfig.get())
+        users, _, _ = c.sharing.functions.getGrantees(to_bytes32(f.chain_id)).call()
+        addresses = {a.lower() for a in users}
+        self.assertIn(ensure_wallet(self.bob).eth_address.lower(), addresses)
+        self.assertNotIn(ensure_wallet(self.charlie).eth_address.lower(), addresses)  # lapsed, not anchored
 
 
 class PwaTests(TransactionTestCase):
