@@ -189,8 +189,21 @@ def restore_version(user, file: StoredFile, source_number: int) -> FileVersion:
     return version
 
 
-def get_version(file: StoredFile, number: int | None) -> FileVersion:
-    version = file.versions.filter(number=number or file.latest_version).first()
+def _parse_version_number(value: object) -> int:
+    """Request values arrive as strings or arbitrary JSON, so check them before they reach the ORM."""
+    if isinstance(value, str) and value.isascii() and value.isdigit():
+        try:
+            value = int(value)
+        except ValueError:  # Python refuses to convert extremely long digit strings
+            raise ServiceError("Unknown version") from None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ServiceError("Unknown version")
+    return value
+
+
+def get_version(file: StoredFile, number: int | str | None) -> FileVersion:
+    number = file.latest_version if number is None else _parse_version_number(number)
+    version = file.versions.filter(number=number).first()
     if version is None:
         raise ServiceError("Unknown version")
     return version

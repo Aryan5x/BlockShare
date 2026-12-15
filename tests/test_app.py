@@ -301,6 +301,48 @@ class ConventionalModeTests(BaseCase):
         download = api.get(f"/api/files/{file.pk}/download/")
         self.assertEqual(b"".join(download.streaming_content), b"edited")
 
+    def versioned_file(self):
+        file = self.upload(self.alice, b"original")
+        services.upload_version(self.alice, file, SimpleUploadedFile("v2", b"edited"))
+        return file
+
+    def test_web_download_version_parameter(self):
+        file = self.versioned_file()
+        url = f"/files/{file.pk}/download/"
+        self.client.force_login(self.alice)
+        for number in ("99", "abc", "0", "-1", "2.5", "", "²", "9" * 30, "9" * 5000):
+            with self.subTest(number=number[:10]):
+                response = self.client.get(url, {"v": number}, follow=True)
+                self.assertRedirects(response, f"/files/{file.pk}/")
+                self.assertContains(response, "Unknown version")
+        for params, expected in (({"v": "1"}, b"original"), ({"v": "2"}, b"edited"), ({}, b"edited")):
+            with self.subTest(params=params):
+                response = self.client.get(url, params)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(b"".join(response.streaming_content), expected)
+
+    def test_api_version_parameter(self):
+        file = self.versioned_file()
+        api = APIClient(raise_request_exception=False)
+        api.force_authenticate(self.alice)
+        base = f"/api/files/{file.pk}"
+        for number in ("99", "abc", "0", "-1"):
+            for endpoint, status in (("download", 403), ("chunks", 404)):
+                with self.subTest(endpoint=endpoint, number=number):
+                    response = api.get(f"{base}/{endpoint}/", {"version": number})
+                    self.assertEqual(response.status_code, status)
+                    self.assertEqual(response.json(), {"detail": "Unknown version"})
+        for number in (99, "abc", 0, -1, 2.5, True, False, "", [2], {"a": 1}):
+            with self.subTest(endpoint="verify", number=number):
+                response = api.post(f"{base}/verify/", {"version": number}, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.json(), {"detail": "Unknown version"})
+        for payload, expected in (({"version": 1}, 1), ({"version": "1"}, 1), ({"version": None}, 2), ({}, 2)):
+            with self.subTest(endpoint="verify", payload=payload):
+                response = api.post(f"{base}/verify/", payload, format="json")
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json()["version"], expected)
+
     def test_full_user_story(self):
         f, _ = self.scenario()
         self.assertEqual(f.coordinator, "conventional")
