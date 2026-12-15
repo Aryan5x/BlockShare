@@ -8,12 +8,12 @@
     <div class="card">
       <form id="upload-form" method="post" enctype="multipart/form-data" action="{% url 'upload' %}" data-mode="{{ system.mode }}">
         {% csrf_token %}
-        <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="Choose a file to upload">
+        <div id="dropzone" class="dropzone" role="button" tabindex="0" aria-label="Choose files to upload">
           <div class="drop-icon"><svg class="ic"><use href="#i-cloud-up"/></svg></div>
-          <div id="drop-label"><strong><span class="when-hover">Drag &amp; drop a file here</span><span class="when-touch">Tap to choose a file</span></strong><span class="or when-hover">or</span></div>
+          <div id="drop-label"><strong><span class="when-hover">Drag &amp; drop files here</span><span class="when-touch">Tap to choose files</span></strong><span class="or when-hover">or</span></div>
           <button type="button" class="btn primary">Browse Files</button>
-          <div class="hint">Any file type · up to {{ max_mb }} MB · automatically chunked and distributed</div>
-          <input type="file" name="file" hidden>
+          <div class="hint">Any file type · up to {{ max_mb }} MB each · select several to upload them one after another</div>
+          <input type="file" name="file" multiple hidden>
         </div>
         <div class="field" style="margin-top:18px"><label for="upload-comment">Comment <span class="muted" style="font-weight:400">(optional)</span></label><input type="text" id="upload-comment" name="comment" maxlength="200" placeholder="e.g. first draft"></div>
         <div class="actions" style="justify-content:space-between">
@@ -22,7 +22,9 @@
         </div>
         <div class="progress" id="upload-progress" role="progressbar" aria-label="Upload to server" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="progress-bar"></div></div>
         <p id="upload-metrics" class="muted small" role="status" aria-live="polite"></p>
-        <p class="muted small">Speed and estimated time remaining cover the upload to the server. File processing continues afterward.</p>
+        <div id="upload-list" class="upload-list" aria-live="polite"></div>
+        <div id="upload-summary" class="upload-summary" hidden></div>
+        <p class="muted small">Speed and estimated time remaining cover the upload to the server. File processing continues afterward. With several files selected, each one uploads in turn and gets its own row; the bar shows the file currently being sent.</p>
         <p class="muted small">You can cancel while sending the file. Once server processing starts, wait for it to finish. Cancelling stops this browser's transfer; a file already received by the server may still be saved.</p>
       </form>
     </div>
@@ -54,4 +56,4 @@
   </div>
 </div>
 {% endblock %}
-{% block scripts %}<script src="{% static 'js/upload-progress.js' %}"></script>{% endblock %}
+{% block scripts %}<script src="{% static 'js/upload-progress.js' %}"></script><script src="{% static 'js/upload-queue.js' %}"></script>{% endblock %}

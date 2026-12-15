@@ -186,6 +186,27 @@ This control does not pause, resume, delete saved files, or cancel server-side w
 
 Run the upload progress and cancellation tests with `node --test tests/*.test.js`.
 
+## Uploading several files at once
+
+Selecting (or dropping) more than one file uploads them **one after another**
+through the same endpoint — each file is a full upload with its own chunking,
+hashing and replication. A single selected file keeps the original behaviour:
+progress, cancellation and redirect to the file's page.
+
+With several files, the page shows a row per file with its name, size, status
+(waiting, uploading, processing, done, failed, cancelled) and its own progress
+bar; the main bar always mirrors the file currently being sent. A failed file
+is reported on its row with the server's message and does not stop the rest of
+the batch. Failed and cancelled rows get a **Retry** button that re-sends only
+that file. **Cancel Upload** aborts the in-flight transfer and marks the files
+that have not started yet as skipped — it stays disabled while the server is
+processing, exactly like the single-file flow. When the batch ends, a summary
+shows how many files were stored and links to each one; nothing redirects away,
+so you can retry failures or start a new selection immediately.
+
+Run the upload progress, cancellation and multi-file queue tests with
+`node --test tests/*.test.js`.
+
 ```bash
 cd blockchain && npx hardhat test      # smart contracts
 python manage.py test tests            # protocol, cluster, services, API, pages; blockchain mode if a chain is running
