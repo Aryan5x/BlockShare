@@ -23,6 +23,7 @@ urlpatterns = [
     path("files/<uuid:pk>/share/", views.file_share, name="file_share"),
     path("files/<uuid:pk>/revoke/", views.file_revoke, name="file_revoke"),
     path("files/<uuid:pk>/transfer/", views.file_transfer, name="file_transfer"),
+    path("files/<uuid:pk>/rename/", views.file_rename, name="file_rename"),
     path("files/<uuid:pk>/delete/", views.file_delete, name="file_delete"),
     path("files/<uuid:pk>/versions/", views.file_new_version, name="file_new_version"),
     path("files/<uuid:pk>/restore/", views.file_restore, name="file_restore"),

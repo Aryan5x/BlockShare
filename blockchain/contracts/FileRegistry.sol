@@ -40,6 +40,7 @@ contract FileRegistry {
     event FileRegistered(bytes32 indexed fileId, address indexed owner, string name, bytes32 merkleRoot);
     event VersionAdded(bytes32 indexed fileId, uint32 version, bytes32 merkleRoot, bytes32 manifestHash, address indexed author);
     event OwnershipTransferred(bytes32 indexed fileId, address indexed previousOwner, address indexed newOwner);
+    event FileRenamed(bytes32 indexed fileId, string oldName, string newName);
     event FileDeleted(bytes32 indexed fileId, address indexed by);
 
     modifier onlyAdmin() {
@@ -118,6 +119,14 @@ contract FileRegistry {
     function deleteFile(bytes32 fileId) external onlyFileOwner(fileId) {
         files[fileId].deleted = true;
         emit FileDeleted(fileId, msg.sender);
+    }
+
+    /// @notice Rename a file. WRITE grantees may add versions but may not rename.
+    function renameFile(bytes32 fileId, string calldata name) external onlyFileOwner(fileId) {
+        require(bytes(name).length > 0, "FileRegistry: name is empty");
+        string memory oldName = files[fileId].name;
+        files[fileId].name = name;
+        emit FileRenamed(fileId, oldName, name);
     }
 
     // ------------------------------------------------------------------- reads

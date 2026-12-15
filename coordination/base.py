@@ -70,6 +70,9 @@ class Coordinator:
     def transfer_ownership(self, owner, file, new_owner):
         raise NotImplementedError
 
+    def rename_file(self, owner, file, name: str):
+        raise NotImplementedError
+
     def delete_file(self, owner, file):
         raise NotImplementedError
 

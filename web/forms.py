@@ -22,6 +22,10 @@ class RestoreVersionForm(forms.Form):
     version = forms.IntegerField(min_value=1)
 
 
+class RenameForm(forms.Form):
+    name = forms.CharField(max_length=255)
+
+
 class ShareForm(forms.Form):
     username = forms.CharField(max_length=150)
     permission = forms.ChoiceField(choices=[("read", "Read"), ("write", "Read / Write")])
