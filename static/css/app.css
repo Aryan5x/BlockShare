@@ -555,6 +555,31 @@ label.check { font-weight: 500; display: flex; align-items: center; }
 .dropzone.has-file .drop-icon { background: linear-gradient(135deg, #10b981, #14b8a6); box-shadow: 0 10px 24px -8px rgba(16, 185, 129, .6); }
 .progress { height: 8px; background: var(--panel-3); border-radius: 999px; overflow: hidden; margin-top: 16px; }
 .progress > div { height: 100%; width: 0; background: linear-gradient(90deg, #6366f1, #8b5cf6); transition: width .2s; border-radius: 999px; }
+.upload-list { display: grid; gap: 10px; margin-top: 16px; }
+.upload-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto minmax(90px, 160px) auto;
+  gap: 12px; align-items: center; padding: 10px 14px;
+  border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2);
+}
+.upload-row > strong { overflow-wrap: anywhere; }
+.upload-row .upload-size { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.upload-row .progress { margin-top: 0; height: 6px; }
+.upload-badge {
+  font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; white-space: nowrap;
+  border: 1px solid var(--line-2); color: var(--muted); background: var(--panel); overflow-wrap: anywhere;
+}
+.upload-badge.uploading { color: var(--accent-ink); border-color: var(--accent-line); background: var(--accent-soft); }
+.upload-badge.processing { color: var(--chain); border-color: var(--chain-line); background: var(--chain-soft); }
+.upload-badge.done { color: var(--ok); border-color: var(--ok-line); background: var(--ok-soft); }
+.upload-badge.failed { color: var(--bad); border-color: var(--bad-line); background: var(--bad-soft); }
+.upload-badge.cancelled { color: var(--warn); border-color: var(--warn-line); background: var(--warn-soft); }
+.upload-summary {
+  margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+  border: 1px solid var(--ok-line); background: var(--ok-soft); border-radius: 10px; padding: 12px 14px;
+}
+.upload-summary[hidden] { display: none; }
+.upload-summary .summary-head { color: var(--ok); font-size: 13px; font-weight: 600; }
+.upload-summary a { font-weight: 600; font-size: 13px; }
 .meter { height: 6px; background: var(--panel-3); border-radius: 999px; overflow: hidden; }
 .meter > i { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, #6366f1, #8b5cf6); }
 .meter.ok > i { background: linear-gradient(90deg, #10b981, #14b8a6); }

@@ -146,6 +146,10 @@
     </form>
     {% endif %}
     {% if perm == "owner" %}
+    <form method="post" action="{% url 'file_rename' file.pk %}" class="row" style="margin-top:12px">{% csrf_token %}
+      <div><label>Rename file</label><input type="text" name="name" maxlength="255" required value="{{ file.name }}"></div>
+      <button class="btn">Rename{% if system.blockchain_enabled %} (sign tx){% endif %}</button>
+    </form>
     <form method="post" action="{% url 'file_transfer' file.pk %}" class="row" style="margin-top:12px" data-confirm="Transfer ownership? You will lose access unless the new owner shares it back.">{% csrf_token %}
       <div><label>Transfer ownership to</label><input list="userlist" type="text" name="username" required placeholder="charlie"></div>
       <button class="btn">Transfer</button>

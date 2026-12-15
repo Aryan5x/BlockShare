@@ -167,6 +167,11 @@ def _reconcile(chain, c: Contracts, f: StoredFile):
         chain.transact(_wallet(chain, previous), c.registry.functions.transferOwnership(fid, owner_acct.address),
                        contract="FileRegistry", function="transferOwnership", user=previous, file=f)
 
+    # the chain keeps the name too, so a rename done in Conventional mode is carried over
+    if record is not None and record[1] != f.name:
+        chain.transact(owner_acct, c.registry.functions.renameFile(fid, f.name),
+                       contract="FileRegistry", function="renameFile", user=f.owner, file=f)
+
     for v in versions:
         if v.number > chain_latest:
             receipt = chain.transact(owner_acct, c.registry.functions.addVersion(
@@ -290,6 +295,13 @@ class BlockchainCoordinator(Coordinator):
             Share.objects.filter(file=file, user=new_owner).delete()
             file.owner = new_owner
             file.save(update_fields=["owner", "updated_at"])
+
+    @timed("rename_file")
+    def rename_file(self, owner, file, name):
+        fid = self._anchored(file)
+        self._tx(owner, self.c.registry.functions.renameFile(fid, name), "FileRegistry", "renameFile", file)
+        file.name = name
+        file.save(update_fields=["name", "updated_at"])
 
     @timed("delete_file")
     def delete_file(self, owner, file):

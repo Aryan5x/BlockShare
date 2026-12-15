@@ -59,7 +59,7 @@ core_operationmetric(op, mode, duration_ms)  ← conventional vs blockchain comp
 | `/login`, `/register` | authentication (a wallet is created on registration) |
 | `/` | dashboard: stats, data per node chart, recent files/transfers/transactions |
 | `/files`, `/files/<id>` | my files; file detail with control-plane state, version selector, chunk map, Merkle proofs, sharing, transfer, new version, integrity report |
-| `/upload` | drag & drop upload with live progress (XHR) |
+| `/upload` | drag & drop upload with live progress (XHR); several selected files upload one after another with per-file rows |
 | `/shared-with-me` | files other users granted to me |
 | `/versions` | version timeline |
 | `/transfers`, `/transfers/<id>` | throughput chart, per-transfer BSP frame log |

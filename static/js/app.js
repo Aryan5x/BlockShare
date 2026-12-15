@@ -197,6 +197,11 @@
   const browse = zone.querySelector("button");
   const comment = form.querySelector("input[name=comment]");
   let activeUpload = null;
+  // A multi-file batch lives until the user picks new files: the queue keeps the
+  // file objects, so Retry works even after the input is cleared.
+  let multiRun = null;
+  const list = document.getElementById("upload-list");
+  const summaryBox = document.getElementById("upload-summary");
   const setAction = (phase) => {
     button.type = phase === "idle" ? "submit" : "button";
     button.disabled = phase === "processing";
@@ -225,7 +230,16 @@
     metrics.textContent = "";
     status.textContent = message;
   };
+  // busy() covers both upload styles: the single-file transfer and a running batch.
+  const busy = () => !!activeUpload || !!(multiRun && multiRun.queue.running);
   button.addEventListener("click", (event) => {
+    if (multiRun && multiRun.queue.running) {
+      // Cancel the batch: abort the in-flight transfer, skip the files still
+      // waiting. Refused while the server is processing, same as the single flow.
+      event.preventDefault();
+      multiRun.queue.cancelAll();
+      return;
+    }
     if (!activeUpload || activeUpload.phase !== "sending") return;
     event.preventDefault();
     const xhr = activeUpload.xhr;
@@ -236,39 +250,209 @@
 
   const show = () => {
     if (input.files.length) {
-      const f = input.files[0];
+      // A finished batch is stale once the user picks something new: drop its rows.
+      if (multiRun && !multiRun.queue.running) {
+        multiRun = null;
+        list.textContent = "";
+        summaryBox.hidden = true;
+      }
       label.innerHTML = "";
       const name = document.createElement("strong");
-      name.textContent = f.name;
+      const total = Array.from(input.files).reduce((n, f) => n + (f.size || 0), 0);
+      name.textContent = input.files.length > 1 ? `${input.files.length} files selected` : input.files[0].name;
       const size = document.createElement("span");
-      size.textContent = `${(f.size / 1048576).toFixed(2)} MB · ready to upload`;
+      size.textContent = `${(total / 1048576).toFixed(2)} MB · ready to upload`;
       label.append(name, size);
       zone.classList.add("has-file");
     }
   };
-  zone.addEventListener("click", () => { if (!activeUpload) input.click(); });
+  zone.addEventListener("click", () => { if (!busy()) input.click(); });
   zone.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!activeUpload) input.click(); }
+    if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (!busy()) input.click(); }
   });
   input.addEventListener("change", show);
   ["dragenter", "dragover"].forEach((ev) =>
-    zone.addEventListener(ev, (e) => { e.preventDefault(); if (!activeUpload) zone.classList.add("drag"); })
+    zone.addEventListener(ev, (e) => { e.preventDefault(); if (!busy()) zone.classList.add("drag"); })
   );
   ["dragleave", "drop"].forEach((ev) =>
     zone.addEventListener(ev, (e) => { e.preventDefault(); zone.classList.remove("drag"); })
   );
   zone.addEventListener("drop", (e) => {
-    if (!activeUpload && e.dataTransfer.files.length) {
+    if (!busy() && e.dataTransfer.files.length) {
       input.files = e.dataTransfer.files;
       show();
     }
   });
 
+  // ------------------------------------------------------------- multi-file batch
+  // Several selected files are uploaded one at a time through the same endpoint.
+  // Each file gets its own row; the global bar mirrors the file being sent.
+  const sendQueued = (item, hooks) => {
+    // FormData(form) would include every selected file, so build the body per
+    // file and copy the CSRF token from the form by hand.
+    const body = new FormData();
+    const csrf = form.querySelector("input[name=csrfmiddlewaretoken]");
+    if (csrf && csrf.value) body.append("csrfmiddlewaretoken", csrf.value);
+    body.append("comment", comment.value);
+    body.append("file", item.file);
+    const xhr = new XMLHttpRequest();
+    xhr.open("POST", form.action);
+    xhr.setRequestHeader("X-Requested-With", "XMLHttpRequest");
+    const started = performance.now();
+    let processing = false; // one processing() per attempt, even across events
+    const enterProcessing = () => {
+      if (processing) return;
+      processing = true;
+      hooks.processing();
+    };
+    xhr.upload.onprogress = (ev) => {
+      if (processing) return;
+      const info = window.BSUploadProgress.describe(ev.loaded, ev.lengthComputable ? ev.total : null,
+                                                    performance.now() - started);
+      hooks.progress(info.percent, info.text);
+      if (info.complete) enterProcessing();
+    };
+    xhr.upload.onload = enterProcessing;
+    xhr.onload = () => {
+      let data = {};
+      try { data = JSON.parse(xhr.responseText); } catch (err) { /* not json */ }
+      if (xhr.status === 200 && data.ok) hooks.succeed(data.redirect);
+      else hooks.fail("Upload failed: " + (data.error || xhr.statusText));
+    };
+    xhr.onerror = () => hooks.fail("Network error during upload.");
+    xhr.onabort = () => hooks.cancel();
+    xhr.send(body);
+    return { abort: () => xhr.abort() };
+  };
+
+  const buildRow = (item) => {
+    const row = document.createElement("div");
+    row.className = "upload-row";
+    row.dataset.id = String(item.id);
+    row.dataset.name = item.name;
+    const name = document.createElement("strong");
+    name.textContent = item.name;
+    const size = document.createElement("span");
+    size.className = "upload-size";
+    size.textContent = window.BSUploadQueue.formatBytes(item.size);
+    const badge = document.createElement("span");
+    const track = document.createElement("div");
+    track.className = "progress";
+    const fill = document.createElement("div");
+    track.appendChild(fill);
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn sm";
+    retry.textContent = "Retry";
+    retry.hidden = true;
+    retry.addEventListener("click", () => {
+      if (!multiRun || multiRun.queue.running) return;
+      if (multiRun.queue.retry(item.id)) {
+        summaryBox.hidden = true;
+        setBusy(true);
+        multiRun.queue.start();
+      }
+    });
+    row.append(name, size, badge, track, retry);
+    return { row, badge, fill, retry };
+  };
+
+  const renderRow = (item, els) => {
+    const labels = { waiting: "waiting", uploading: "uploading", processing: "processing…",
+                     done: "done", cancelled: "cancelled" };
+    els.badge.className = "upload-badge " + item.status;
+    els.badge.textContent = item.status === "failed" ? `failed: ${item.error}` : labels[item.status];
+    els.fill.style.width = (item.percent === null ? 0 : item.percent) + "%";
+    els.retry.hidden = !(item.status === "failed" || item.status === "cancelled");
+  };
+
+  const startMulti = (files) => {
+    const queue = new window.BSUploadQueue.Queue(sendQueued);
+    const rows = new Map();
+    queue.add(files);
+    list.textContent = "";
+    summaryBox.textContent = "";
+    summaryBox.hidden = true;
+    for (const item of queue.items) {
+      const els = buildRow(item);
+      rows.set(item.id, els);
+      list.appendChild(els.row);
+      renderRow(item, els);
+    }
+    queue.onchange = (item) => {
+      const els = rows.get(item.id);
+      if (els) renderRow(item, els);
+      if (queue.current === item && (item.status === "uploading" || item.status === "processing")) {
+        setAction(item.status === "processing" ? "processing" : "sending");
+        setProgress(item.percent);
+        metrics.textContent = item.speedText || (item.status === "uploading" ? "Calculating speed…" : "");
+        if (item.status === "uploading") {
+          status.textContent = item.percent === null ? `Sending ${item.name} to server…`
+            : `Sending ${item.name} to server… ${item.percent}%`;
+        } else {
+          status.textContent = `Processing ${item.name}: chunking, hashing, replicating` +
+            (form.dataset.mode === "blockchain" ? " and registering on-chain…" : "…");
+        }
+      }
+    };
+    queue.onsummary = (summary) => {
+      setBusy(false);
+      setProgress(0);
+      metrics.textContent = "";
+      const bits = [`Uploaded ${summary.done} of ${summary.total} file(s)`];
+      if (summary.failed) bits.push(`${summary.failed} failed`);
+      if (summary.cancelled) bits.push(`${summary.cancelled} cancelled`);
+      status.textContent = summary.cancelled && !summary.done && !summary.failed
+        ? `Cancelled ${summary.cancelled} of ${summary.total} file(s).`
+        : `${bits.join(", ")}. Retry failed rows or pick files again to start over.`;
+      summaryBox.textContent = "";
+      summaryBox.hidden = false;
+      const head = document.createElement("span");
+      head.className = "summary-head";
+      head.textContent = summary.failed || summary.cancelled
+        ? "Uploaded files (failed and cancelled rows can be retried above):"
+        : "All files uploaded. Open them:";
+      summaryBox.appendChild(head);
+      for (const link of summary.links) {
+        const a = document.createElement("a");
+        a.textContent = link.name;
+        a.setAttribute("href", link.redirect);
+        summaryBox.appendChild(a);
+      }
+      if (summary.done === summary.total) input.value = ""; // fully done: nothing to resubmit
+    };
+    multiRun = { queue, rows };
+    setBusy(true);
+    setProgress(0);
+    status.textContent = `Sending ${queue.items[0].name} to server…`;
+    queue.start();
+  };
+
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    if (activeUpload || button.disabled) return;
+    if (activeUpload || button.disabled || (multiRun && multiRun.queue.running)) return;
     if (!input.files.length) {
       status.textContent = "Choose a file first.";
+      return;
+    }
+    if (input.files.length > 1) {
+      // Same selection as a finished batch? Retry the unfinished rows instead of
+      // re-sending files the server already stored.
+      const selection = Array.from(input.files);
+      const sameBatch = multiRun && !multiRun.queue.running &&
+        multiRun.queue.items.length === selection.length &&
+        multiRun.queue.items.every((it) => selection.indexOf(it.file) !== -1);
+      if (sameBatch) {
+        if (multiRun.queue.retryAll()) {
+          summaryBox.hidden = true;
+          setBusy(true);
+          multiRun.queue.start();
+        } else {
+          status.textContent = "All selected files are already uploaded.";
+        }
+      } else {
+        startMulti(selection);
+      }
       return;
     }
     // Build the body before disabling fields: disabled inputs are omitted by FormData.

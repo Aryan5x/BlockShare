@@ -345,6 +345,22 @@ def transfer_ownership(owner, file, username: str):
     get_coordinator().transfer_ownership(owner, file, find_user(username))
 
 
+def rename(owner, file, name: str) -> StoredFile:
+    """The owner may rename a file. The name is metadata on the control plane,
+    so it goes through the coordinator (a signed `renameFile` tx in blockchain mode)."""
+    name = (name or "").strip()
+    if not name:
+        raise ServiceError("The file name cannot be empty.")
+    if len(name) > 255:
+        raise ServiceError("The file name is too long (max 255 characters).")
+    if "/" in name or "\\" in name or name in (".", ".."):
+        raise ServiceError("The file name cannot contain path separators.")
+    if name == file.name:
+        raise ServiceError("The file is already called that.")
+    get_coordinator().rename_file(owner, file, name)
+    return file
+
+
 def delete(owner, file):
     get_coordinator().delete_file(owner, file)
 

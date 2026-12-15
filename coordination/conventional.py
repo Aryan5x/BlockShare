@@ -55,6 +55,12 @@ class ConventionalCoordinator(Coordinator):
             file.owner = new_owner
             file.save(update_fields=["owner", "updated_at"])
 
+    @timed("rename_file")
+    def rename_file(self, owner, file, name):
+        self.require(owner, file, PERM_OWNER)
+        file.name = name
+        file.save(update_fields=["name", "updated_at"])
+
     @timed("delete_file")
     def delete_file(self, owner, file):
         self.require(owner, file, PERM_OWNER)
