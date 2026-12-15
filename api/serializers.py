@@ -46,7 +46,7 @@ class ShareSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = Share
-        fields = ["user", "permission", "tx_hash", "created_at"]
+        fields = ["user", "permission", "expires_at", "tx_hash", "created_at"]
 
 
 class SharingActivitySerializer(serializers.ModelSerializer):
@@ -81,6 +81,7 @@ class FileDetailSerializer(FileSerializer):
 class ShareRequestSerializer(serializers.Serializer):
     username = serializers.CharField()
     permission = serializers.ChoiceField(choices=["read", "write"], default="read")
+    expires_at = serializers.DateTimeField(required=False, allow_null=True)
 
 
 class UsernameSerializer(serializers.Serializer):

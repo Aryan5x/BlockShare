@@ -61,7 +61,7 @@ class Coordinator:
     def add_version(self, user, file, version):
         raise NotImplementedError
 
-    def share_file(self, owner, file, grantee, permission: str):
+    def share_file(self, owner, file, grantee, permission: str, expires_at=None):
         raise NotImplementedError
 
     def revoke_access(self, owner, file, grantee):

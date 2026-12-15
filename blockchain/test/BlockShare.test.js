@@ -49,6 +49,16 @@ async function deployAll() {
   return { admin, alice, bob, charlie, mallory, nodes, registry, sharing };
 }
 
+// Hardhat network clock helpers used to test expiring grants.
+async function currentTimestamp() {
+  return BigInt((await ethers.provider.getBlock("latest")).timestamp);
+}
+
+async function setTimestamp(ts) {
+  await ethers.provider.send("evm_setNextBlockTimestamp", [Number(ts)]);
+  await ethers.provider.send("evm_mine", []);
+}
+
 const chunks = ["chunk-1", "chunk-2", "chunk-3", "chunk-4", "chunk-5"].map((c) => sha256(ethers.toUtf8Bytes(c)));
 const tree = merkle(chunks);
 const MANIFEST = sha256(ethers.toUtf8Bytes("manifest-v1"));
@@ -161,9 +171,9 @@ describe("FileSharing", function () {
     const { registry, sharing, alice, bob, charlie } = await deployAll();
     await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
 
-    await expect(sharing.connect(alice).shareFile(F001, bob.address, READ))
+    await expect(sharing.connect(alice).shareFile(F001, bob.address, READ, 0))
       .to.emit(sharing, "AccessGranted")
-      .withArgs(F001, alice.address, bob.address, READ);
+      .withArgs(F001, alice.address, bob.address, READ, 0);
     expect(await sharing.checkPermission(F001, bob.address)).to.equal(READ);
     expect(await sharing.checkPermission(F001, alice.address)).to.equal(OWNER);
     expect(await sharing.canRead(F001, bob.address)).to.equal(true);
@@ -173,9 +183,10 @@ describe("FileSharing", function () {
     await sharing.connect(alice).updatePermission(F001, bob.address, WRITE);
     expect(await sharing.canWrite(F001, bob.address)).to.equal(true);
 
-    const [users, perms] = await sharing.getGrantees(F001);
+    const [users, perms, expiries] = await sharing.getGrantees(F001);
     expect(users).to.deep.equal([bob.address]);
     expect(perms.map(Number)).to.deep.equal([WRITE]);
+    expect(expiries.map(Number)).to.deep.equal([0]);
     expect(await sharing.getFilesSharedWith(bob.address)).to.deep.equal([F001]);
 
     await expect(sharing.connect(alice).revokeAccess(F001, bob.address)).to.emit(sharing, "AccessRevoked");
@@ -187,19 +198,19 @@ describe("FileSharing", function () {
     const { registry, sharing, alice, bob, mallory } = await deployAll();
     await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
 
-    await expect(sharing.connect(mallory).shareFile(F001, mallory.address, READ)).to.be.revertedWith(
+    await expect(sharing.connect(mallory).shareFile(F001, mallory.address, READ, 0)).to.be.revertedWith(
       "FileSharing: caller is not the file owner"
     );
-    await expect(sharing.connect(alice).shareFile(F001, bob.address, OWNER)).to.be.revertedWith(
+    await expect(sharing.connect(alice).shareFile(F001, bob.address, OWNER, 0)).to.be.revertedWith(
       "FileSharing: invalid permission"
     );
 
     const root2 = sha256(ethers.toUtf8Bytes("v2"));
-    await sharing.connect(alice).shareFile(F001, bob.address, READ);
+    await sharing.connect(alice).shareFile(F001, bob.address, READ, 0);
     await expect(registry.connect(bob).addVersion(F001, root2, MANIFEST, 1, 1)).to.be.revertedWith(
       "FileRegistry: no write permission"
     );
-    await sharing.connect(alice).shareFile(F001, bob.address, WRITE);
+    await sharing.connect(alice).shareFile(F001, bob.address, WRITE, 0);
     await expect(registry.connect(bob).addVersion(F001, root2, MANIFEST, 1, 1))
       .to.emit(registry, "VersionAdded")
       .withArgs(F001, 2, root2, MANIFEST, bob.address);
@@ -210,11 +221,50 @@ describe("FileSharing", function () {
     await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
     await registry.connect(alice).transferOwnership(F001, charlie.address);
 
-    await expect(sharing.connect(alice).shareFile(F001, bob.address, READ)).to.be.revertedWith(
+    await expect(sharing.connect(alice).shareFile(F001, bob.address, READ, 0)).to.be.revertedWith(
       "FileSharing: caller is not the file owner"
     );
-    await sharing.connect(charlie).shareFile(F001, bob.address, READ);
+    await sharing.connect(charlie).shareFile(F001, bob.address, READ, 0);
     expect(await sharing.checkPermission(F001, charlie.address)).to.equal(OWNER);
     expect(await sharing.checkPermission(F001, alice.address)).to.equal(0);
+  });
+
+  it("expires grants automatically when their time is up", async function () {
+    const { registry, sharing, alice, bob } = await deployAll();
+    await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
+
+    const pastExpiry = await currentTimestamp() - 1n;
+    await expect(sharing.connect(alice).shareFile(F001, bob.address, READ, pastExpiry)).to.be.revertedWith(
+      "FileSharing: expiry is in the past"
+    );
+
+    const expiresAt = await currentTimestamp() + 3600n;
+    await expect(sharing.connect(alice).shareFile(F001, bob.address, WRITE, expiresAt))
+      .to.emit(sharing, "AccessGranted")
+      .withArgs(F001, alice.address, bob.address, WRITE, expiresAt);
+    expect(await sharing.getGrant(F001, bob.address)).to.deep.equal([WRITE, expiresAt]);
+    expect(await sharing.canWrite(F001, bob.address)).to.equal(true);
+
+    // time travels past the expiry -> the grant lapses on its own
+    await setTimestamp(expiresAt + 1n);
+    expect(await sharing.checkPermission(F001, bob.address)).to.equal(0);
+    expect(await sharing.canRead(F001, bob.address)).to.equal(false);
+    expect(await sharing.canWrite(F001, bob.address)).to.equal(false);
+    expect(await sharing.getFilesSharedWith(bob.address)).to.deep.equal([]);
+    const [users, , expiries] = await sharing.getGrantees(F001);
+    expect(users).to.deep.equal([]); // active list drops the expired grant
+    expect(expiries).to.deep.equal([]);
+    expect(await sharing.getGrant(F001, bob.address)).to.deep.equal([WRITE, expiresAt]); // raw record kept
+
+    // updatePermission keeps the lapsed expiry, so reviving needs a fresh shareFile call
+    await expect(sharing.connect(alice).updatePermission(F001, bob.address, READ)).to.be.revertedWith(
+      "FileSharing: expiry is in the past"
+    );
+    const renewed = (await currentTimestamp()) + 3600n;
+    await sharing.connect(alice).shareFile(F001, bob.address, READ, renewed);
+    expect(await sharing.canRead(F001, bob.address)).to.equal(true);
+    const [users2, perms2] = await sharing.getGrantees(F001);
+    expect(users2).to.deep.equal([bob.address]);
+    expect(perms2.map(Number)).to.deep.equal([READ]);
   });
 });

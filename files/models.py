@@ -90,6 +90,8 @@ class Share(models.Model):
     permission = models.CharField(max_length=10, choices=PERMISSION_CHOICES, default=READ)
     granted_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, related_name="+")
     tx_hash = models.CharField(max_length=66, blank=True)
+    # Null expiry keeps the grant forever; a timestamp makes it lapse automatically.
+    expires_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

@@ -2,10 +2,17 @@
 from __future__ import annotations
 
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 
 from files.models import Share, StoredFile
 
 from .base import PERM_NONE, PERM_OWNER, Coordinator, CoordinationError, timed
+
+
+def _active_shares(qs):
+    """Shares that have not lapsed yet (a null expiry never does)."""
+    return qs.filter(Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now()))
 
 
 class ConventionalCoordinator(Coordinator):
@@ -22,12 +29,13 @@ class ConventionalCoordinator(Coordinator):
         self.require(user, file, "write")
 
     @timed("share_file")
-    def share_file(self, owner, file, grantee, permission):
+    def share_file(self, owner, file, grantee, permission, expires_at=None):
         self.require(owner, file, PERM_OWNER)
         if grantee == file.owner:
             raise CoordinationError("The owner already has full access.")
         share, _ = Share.objects.update_or_create(
-            file=file, user=grantee, defaults={"permission": permission, "granted_by": owner, "tx_hash": ""}
+            file=file, user=grantee,
+            defaults={"permission": permission, "granted_by": owner, "tx_hash": "", "expires_at": expires_at},
         )
         return share
 
@@ -59,7 +67,7 @@ class ConventionalCoordinator(Coordinator):
             return PERM_NONE
         if file.owner_id == user.id:
             return PERM_OWNER
-        share = Share.objects.filter(file=file, user=user).first()
+        share = _active_shares(Share.objects.filter(file=file, user=user)).first()
         return share.permission if share else PERM_NONE
 
     @timed("list_owned")
@@ -68,15 +76,17 @@ class ConventionalCoordinator(Coordinator):
 
     @timed("list_shared")
     def shared_files(self, user):
-        shares = Share.objects.filter(user=user, file__deleted=False).select_related("file", "file__owner")
+        shares = _active_shares(Share.objects.filter(user=user, file__deleted=False)).select_related("file", "file__owner")
         return [(s.file, s.permission) for s in shares]
 
     def file_state(self, file):
+        grants = [(s.user.username, s.permission, s.expires_at)
+                  for s in _active_shares(file.shares).select_related("user")]
         return {
             "source": self.source,
             "owner": file.owner.username,
             "latest_version": file.latest_version,
-            "grants": [(s.user.username, s.permission) for s in file.shares.select_related("user")],
+            "grants": grants,
         }
 
     @timed("get_root")

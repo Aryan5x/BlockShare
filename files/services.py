@@ -298,17 +298,19 @@ def find_user(username: str):
     return user
 
 
-def share(owner, file, username: str, permission: str):
+def share(owner, file, username: str, permission: str, expires_at=None):
     if permission not in (PERM_READ, PERM_WRITE):
         raise ServiceError("Permission must be read or write.")
-    return _change_access(owner, file, find_user(username), permission)
+    if expires_at is not None and expires_at <= timezone.now():
+        raise ServiceError("The expiry must be in the future.")
+    return _change_access(owner, file, find_user(username), permission, expires_at)
 
 
 def revoke(owner, file, username: str):
     _change_access(owner, file, find_user(username), PERM_NONE)
 
 
-def _change_access(owner, file, target, permission):
+def _change_access(owner, file, target, permission, expires_at=None):
     coord = get_coordinator()
     # Local changes and their event commit together. Never hold a DB transaction
     # open over a coordinator's remote calls.
@@ -322,7 +324,7 @@ def _change_access(owner, file, target, permission):
             result = coord.revoke_access(owner, file, target)
             action = SharingActivity.Action.REVOKED
         else:
-            result = coord.share_file(owner, file, target, permission)
+            result = coord.share_file(owner, file, target, permission, expires_at)
             action = SharingActivity.Action.SHARED if previous == PERM_NONE else SharingActivity.Action.CHANGED
         if previous != permission:
             SharingActivity.objects.create(

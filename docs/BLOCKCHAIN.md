@@ -60,11 +60,12 @@ enum Permission { NONE, READ, WRITE, OWNER }
 
 | Function | Purpose |
 |---|---|
-| `shareFile(id, grantee, READ/WRITE)` | owner grants access (`AccessGranted` event) |
-| `updatePermission(id, grantee, p)` | change an existing grant |
+| `shareFile(id, grantee, READ/WRITE, expiresAt)` | owner grants access (`AccessGranted` event); `expiresAt` 0 = forever, a unix timestamp lapses automatically |
+| `updatePermission(id, grantee, p)` | change an existing grant, keeps its expiry |
 | `revokeAccess(id, grantee)` | remove access (`AccessRevoked` event) |
-| `checkPermission(id, user)` | returns OWNER for the current owner (read live from `FileRegistry`), otherwise the grant |
-| `canRead`, `canWrite`, `getGrantees(id)`, `getFilesSharedWith(user)` | views used by the coordinator and the UI |
+| `checkPermission(id, user)` | returns OWNER for the current owner (read live from `FileRegistry`), otherwise the grant if it has not expired |
+| `canRead`, `canWrite`, `getGrantees(id)`, `getFilesSharedWith(user)` | views used by the coordinator and the UI; expired grants are hidden from the active lists |
+| `getGrant(id, user)` | raw grant record (permission + expiry) even after it lapsed, for display |
 
 Because `checkPermission` asks `FileRegistry.ownerOf()` on every call, an
 ownership transfer immediately moves sharing rights to the new owner — the
