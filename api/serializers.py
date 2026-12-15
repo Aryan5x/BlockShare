@@ -87,6 +87,10 @@ class UsernameSerializer(serializers.Serializer):
     username = serializers.CharField()
 
 
+class RenameSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=255)
+
+
 class UploadSerializer(serializers.Serializer):
     file = serializers.FileField()
     comment = serializers.CharField(required=False, allow_blank=True, max_length=200)

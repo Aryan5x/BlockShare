@@ -197,6 +197,18 @@ class FileViewSet(mixins.ListModelMixin, mixins.RetrieveModelMixin, mixins.Destr
             return _error(exc)
         return Response({"owner": ser.validated_data["username"]})
 
+    @extend_schema(request=s.RenameSerializer, responses=s.FileSerializer)
+    @action(detail=True, methods=["post"])
+    def rename(self, request, pk=None):
+        ser = s.RenameSerializer(data=request.data)
+        ser.is_valid(raise_exception=True)
+        try:
+            file, perm = self._file(pk)
+            services.rename(request.user, file, ser.validated_data["name"])
+        except (services.ServiceError, CoordinationError) as exc:
+            return _error(exc, 403 if isinstance(exc, CoordinationError) else status.HTTP_400_BAD_REQUEST)
+        return Response(s.FileSerializer(file, context={"permissions": {file.pk: perm}}).data)
+
     @extend_schema(responses=None)
     @action(detail=True, methods=["post"])
     def verify(self, request, pk=None):

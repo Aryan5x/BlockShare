@@ -43,12 +43,13 @@ struct Version    { bytes32 merkleRoot; bytes32 manifestHash; uint64 size; uint3
 | `registerFile(id, name, root, manifest, size, chunks)` | anyone (caller becomes owner) | creates version 1 |
 | `addVersion(id, root, manifest, size, chunks)` | owner **or** WRITE grantee (asks `FileSharing.canWrite`) | appends to the version chain V1 → V2 → V3 |
 | `transferOwnership(id, newOwner)` | current owner | decentralized change of ownership |
+| `renameFile(id, name)` | owner | renames the file (WRITE grantees may not) |
 | `deleteFile(id)` | owner | soft delete |
 | `getFile`, `getVersion`, `ownerOf`, `exists`, `filesOf(owner)` | view | reads |
 | `verifyRoot(id, v, root)` | view | whole-file integrity check |
 | `verifyChunk(id, v, leaf, proof[])` | view | **Merkle proof** that one chunk belongs to version v |
 
-Events: `FileRegistered`, `VersionAdded`, `OwnershipTransferred`, `FileDeleted` —
+Events: `FileRegistered`, `VersionAdded`, `OwnershipTransferred`, `FileRenamed`, `FileDeleted` —
 together they form the verifiable history of every file (shown in the
 in-app *Chain Explorer*).
 
@@ -125,6 +126,7 @@ Gas used per transaction (from the *Chain Explorer → Gas cost* table):
 | `FileRegistry.addVersion` | ~129,000 |
 | `FileSharing.shareFile` (first grant) | ~149,000 |
 | `FileRegistry.transferOwnership` | ~60,000 |
+| `FileRegistry.renameFile` | ~37,000 |
 | `FileSharing.revokeAccess` | ~34,000 |
 | `NodeRegistry.registerNode` | ~129,000 |
 

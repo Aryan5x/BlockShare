@@ -46,7 +46,7 @@ On download, the coordinator checks the reader's permission and the registered M
 
 Three contracts in [`blockchain/contracts`](blockchain/contracts), written in Solidity and tested with Hardhat:
 
-- `FileRegistry` — file owners, the version history with a Merkle root per version, ownership transfer, and Merkle-proof verification of individual chunks.
+- `FileRegistry` — file owners, names, the version history with a Merkle root per version, ownership transfer, renaming, and Merkle-proof verification of individual chunks.
 - `FileSharing` — read and write grants, revocation, and permission checks.
 - `NodeRegistry` — the list of storage nodes, so clients can find the data without the web server.
 

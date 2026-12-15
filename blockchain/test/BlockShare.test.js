@@ -154,6 +154,32 @@ describe("FileRegistry", function () {
     expect(await registry.exists(F001)).to.equal(false);
     expect(await registry.ownerOf(F001)).to.equal(ethers.ZeroAddress);
   });
+
+  it("lets only the owner rename a file", async function () {
+    const { registry, sharing, alice, bob, mallory } = await deployAll();
+    await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
+    await sharing.connect(alice).shareFile(F001, bob.address, WRITE);
+
+    // a WRITE grantee may add versions, and a stranger has no link to the file at all
+    await expect(registry.connect(bob).renameFile(F001, "bobs-copy.zip")).to.be.revertedWith(
+      "FileRegistry: caller is not the file owner"
+    );
+    await expect(registry.connect(mallory).renameFile(F001, "mallory.zip")).to.be.revertedWith(
+      "FileRegistry: caller is not the file owner"
+    );
+
+    await expect(registry.connect(alice).renameFile(F001, "renamed.zip"))
+      .to.emit(registry, "FileRenamed")
+      .withArgs(F001, "project.zip", "renamed.zip");
+    expect((await registry.getFile(F001)).name).to.equal("renamed.zip");
+
+    await expect(registry.connect(alice).renameFile(F001, "")).to.be.revertedWith(
+      "FileRegistry: name is empty"
+    );
+    await expect(registry.connect(alice).renameFile(id("F002"), "x.zip")).to.be.revertedWith(
+      "FileRegistry: unknown file"
+    );
+  });
 });
 
 describe("FileSharing", function () {

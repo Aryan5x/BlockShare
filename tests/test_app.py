@@ -101,6 +101,11 @@ class BaseCase(TransactionTestCase):
         with self.assertRaises(CoordinationError):
             services.read_all(self.bob, f)
 
+        services.rename(self.alice, f, "annual-report.bin")
+        f.refresh_from_db()
+        self.assertEqual(f.name, "annual-report.bin")
+        self.assertEqual(services.read_all(self.alice, f), b"version two")  # rename touches no chunk
+
         services.transfer_ownership(self.alice, f, "charlie")
         f.refresh_from_db()
         self.assertEqual(f.owner, self.charlie)
@@ -389,6 +394,50 @@ class ConventionalModeTests(BaseCase):
         finally:
             NodeClient(victim.tcp_endpoint, CLUSTER_KEY).admin(offline=False)
 
+    def test_rename_is_owner_only_with_validation(self):
+        f = self.upload(self.alice, b"rename me" * 200, "draft.bin")
+        services.share(self.alice, f, "bob", "write")
+        with self.assertRaises(CoordinationError):  # WRITE grantees may not rename
+            services.rename(self.bob, f, "bobs.bin")
+        with self.assertRaises(CoordinationError):  # strangers may not either
+            services.rename(self.charlie, f, "charlies.bin")
+        for bad in ("", "   ", "a/b", "a\\b", ".", "..", "x" * 256, "draft.bin"):
+            with self.assertRaises(services.ServiceError):
+                services.rename(self.alice, f, bad)
+        renamed = services.rename(self.alice, f, "  final.bin ")  # surrounding blanks are stripped
+        renamed.refresh_from_db()
+        self.assertEqual(renamed.name, "final.bin")
+        self.assertEqual(services.read_all(self.alice, renamed, 1), b"rename me" * 200)  # chunks untouched
+
+    def test_rename_via_rest_api_and_web_form(self):
+        f = self.upload(self.alice, b"rename flows" * 100, "web.bin")
+        services.share(self.alice, f, "bob", "read")
+
+        alice_api, bob_api = APIClient(), APIClient()
+        alice_api.credentials(HTTP_AUTHORIZATION=f"Token {Token.objects.create(user=self.alice).key}")
+        bob_api.credentials(HTTP_AUTHORIZATION=f"Token {Token.objects.create(user=self.bob).key}")
+        r = bob_api.post(f"/api/files/{f.pk}/rename/", {"name": "bob.bin"}, format="json")
+        self.assertEqual(r.status_code, 403)  # read-only grantee refused
+        r = alice_api.post(f"/api/files/{f.pk}/rename/", {"name": "   "}, format="json")
+        self.assertEqual(r.status_code, 400)
+        r = alice_api.post(f"/api/files/{f.pk}/rename/", {"name": "api.bin"}, format="json")
+        self.assertEqual(r.status_code, 200, r.content)
+        self.assertEqual(r.json()["name"], "api.bin")
+        f.refresh_from_db()
+        self.assertEqual(f.name, "api.bin")
+
+        self.client.force_login(self.alice)
+        self.assertContains(self.client.get(f"/files/{f.pk}/"), "Rename file")  # owner sees the form
+        self.client.force_login(self.bob)
+        self.assertNotContains(self.client.get(f"/files/{f.pk}/"), "Rename file")  # grantees do not
+        r = self.client.post(f"/files/{f.pk}/rename/", {"name": "bob.bin"})
+        self.assertEqual(r.status_code, 302)
+        self.client.force_login(self.alice)
+        r = self.client.post(f"/files/{f.pk}/rename/", {"name": "renamed-web.bin"}, follow=True)
+        self.assertContains(r, "Renamed to renamed-web.bin.")
+        f.refresh_from_db()
+        self.assertEqual(f.name, "renamed-web.bin")
+
     def test_public_landing_page(self):
         r = self.client.get("/")
         self.assertEqual(r.status_code, 200)
@@ -439,10 +488,42 @@ class BlockchainModeTests(BaseCase):
         from coordination.models import ChainTransaction
 
         functions = set(ChainTransaction.objects.filter(file=f, ok=True).values_list("function", flat=True))
-        self.assertTrue({"registerFile", "shareFile", "addVersion", "revokeAccess", "transferOwnership"} <= functions)
+        self.assertTrue({"registerFile", "shareFile", "addVersion", "renameFile",
+                         "revokeAccess", "transferOwnership"} <= functions)
         report = services.verify_file(self.charlie, f, 2)
         self.assertTrue(report["on_chain"]["root_valid"])
         self.assertTrue(all(report["on_chain"]["chunks"]))
+
+    def test_rename_signs_tx_and_updates_the_chain(self):
+        from coordination.blockchain import Contracts
+        from coordination.eth import get_chain, to_bytes32
+        from coordination.models import ChainTransaction
+
+        f = self.upload(self.alice, b"rename on chain" * 100)
+        services.rename(self.alice, f, "on-chain.bin")
+        f.refresh_from_db()
+        self.assertEqual(f.name, "on-chain.bin")
+        self.assertTrue(ChainTransaction.objects.filter(file=f, function="renameFile", ok=True).exists())
+        # the contract is the authority: getFile returns the new name
+        c = Contracts(get_chain(), SystemConfig.get())
+        self.assertEqual(c.registry.functions.getFile(to_bytes32(f.chain_id)).call()[1], "on-chain.bin")
+
+        services.share(self.alice, f, "bob", "write")
+        with self.assertRaises(CoordinationError):  # the contract refuses WRITE grantees
+            services.rename(self.bob, f, "bobs.bin")
+
+    def test_rename_while_chain_off_is_anchored_when_mode_returns(self):
+        from coordination.blockchain import Contracts
+        from coordination.eth import get_chain, to_bytes32
+        from core.services import set_blockchain_mode
+
+        f = self.upload(self.alice, b"anchored rename" * 100)  # registered on chain by setUp's mode
+        set_blockchain_mode(False)
+        services.rename(self.alice, f, "renamed-offchain.bin")
+        set_blockchain_mode(True)
+        self.assertEqual(services.read_all(self.alice, f), b"anchored rename" * 100)  # triggers reconcile
+        c = Contracts(get_chain(), SystemConfig.get())
+        self.assertEqual(c.registry.functions.getFile(to_bytes32(f.chain_id)).call()[1], "renamed-offchain.bin")
 
     def test_contract_is_the_authority(self):
         """Even if Django's mirror is edited, the chain decides who may read."""
