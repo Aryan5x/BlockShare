@@ -168,7 +168,7 @@ describe("FileRegistry", function () {
   it("lets only the owner rename a file", async function () {
     const { registry, sharing, alice, bob, mallory } = await deployAll();
     await registry.connect(alice).registerFile(F001, "project.zip", tree.root, MANIFEST, 1000, 5);
-    await sharing.connect(alice).shareFile(F001, bob.address, WRITE);
+    await sharing.connect(alice).shareFile(F001, bob.address, WRITE, 0);
 
     // a WRITE grantee may add versions, and a stranger has no link to the file at all
     await expect(registry.connect(bob).renameFile(F001, "bobs-copy.zip")).to.be.revertedWith(
