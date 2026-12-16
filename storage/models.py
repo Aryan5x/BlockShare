@@ -20,6 +20,7 @@ class StorageNode(models.Model):
     down_since = models.DateTimeField(null=True, blank=True)
     chunk_count = models.PositiveIntegerField(default=0)
     bytes_used = models.BigIntegerField(default=0)
+    max_bytes = models.BigIntegerField(default=0)
     peers = models.JSONField(default=list, blank=True)
     node_metrics = models.JSONField(default=dict, blank=True)
     simulated_failure = models.BooleanField(default=False)
@@ -44,6 +45,16 @@ class StorageNode(models.Model):
     @property
     def is_up(self) -> bool:
         return self.status == self.STATUS_UP
+
+    @property
+    def free_bytes(self) -> int | None:
+        if self.max_bytes <= 0:
+            return None
+        return max(0, self.max_bytes - self.bytes_used)
+
+    @property
+    def is_full(self) -> bool:
+        return self.max_bytes > 0 and self.bytes_used >= self.max_bytes
 
 
 class NodeHealthSample(models.Model):

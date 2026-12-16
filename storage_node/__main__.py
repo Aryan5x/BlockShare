@@ -6,7 +6,8 @@
 Every option can also be given through environment variables (NODE_ID,
 NODE_HOST, NODE_PORT, NODE_UDP_PORT, NODE_HTTP_PORT, NODE_ADVERTISE_HOST,
 NODE_PEERS, NODE_DATA_DIR, CLUSTER_KEY, NODE_LATENCY_MS, NODE_IDLE_TIMEOUT_S,
-NODE_HEADER_TIMEOUT_S, NODE_PAYLOAD_IDLE_TIMEOUT_S, NODE_SHUTDOWN_GRACE_S).
+NODE_HEADER_TIMEOUT_S, NODE_PAYLOAD_IDLE_TIMEOUT_S, NODE_SHUTDOWN_GRACE_S,
+NODE_MAX_BYTES).
 """
 from __future__ import annotations
 
@@ -49,9 +50,13 @@ def main():
                    help="seconds to finish the BSP header after its first byte (default: 10)")
     p.add_argument("--payload-idle-timeout", type=float, default=float(_env("NODE_PAYLOAD_IDLE_TIMEOUT_S", "30")),
                    help="seconds without payload progress before closing the connection (default: 30)")
+    p.add_argument("--max-bytes", type=int, default=int(_env("NODE_MAX_BYTES", "0") or "0"),
+                   help="maximum chunk storage bytes for this node (default: 0, unlimited)")
     p.add_argument("--cluster", type=int, default=int(_env("NODE_CLUSTER", "0")),
                    help="run N nodes (node-a, node-b, ...) on consecutive ports in this process")
     args = p.parse_args()
+    if args.max_bytes < 0:
+        p.error("--max-bytes must be a nonnegative integer")
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     key = args.cluster_key.encode() if args.cluster_key else None
@@ -71,6 +76,7 @@ def main():
                 idle_timeout=args.idle_timeout, header_timeout=args.header_timeout,
                 payload_idle_timeout=args.payload_idle_timeout,
                 shutdown_grace_s=args.shutdown_grace,
+                max_bytes=args.max_bytes,
             ))
     else:
         data_dir = args.data_dir if args.data_dir.rstrip("/\\").endswith(args.node_id) else os.path.join(args.data_dir, args.node_id)
@@ -82,6 +88,7 @@ def main():
             idle_timeout=args.idle_timeout, header_timeout=args.header_timeout,
             payload_idle_timeout=args.payload_idle_timeout,
             shutdown_grace_s=args.shutdown_grace,
+            max_bytes=args.max_bytes,
         ))
 
     async def run():
