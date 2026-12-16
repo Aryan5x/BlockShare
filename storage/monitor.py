@@ -59,6 +59,7 @@ def check_nodes() -> list[StorageNode]:
             node.last_rtt_ms = res["rtt"]
             node.chunk_count = stats.get("chunks", 0)
             node.bytes_used = stats.get("bytes", 0)
+            node.max_bytes = stats.get("max_bytes", 0)
             node.peers = stats.get("peers", [])
             node.node_metrics = stats.get("metrics", {})
             node.latency_ms = stats.get("latency_ms", 0)
