@@ -25,7 +25,7 @@ from .protocol import (
     AUTHENTICATED_OPS, EMPTY_KEY, FLAG_FORWARD, HEADER_SIZE, MAGIC, RESPONSE_BIT, Frame, Op, ProtocolError, Status,
     check_payload, decode_header, encode, pack_forward, parse_endpoint, read_frame, sha256, unpack_forward, verify_auth,
 )
-from .store import ChunkStore
+from .store import ChunkStore, StorageFullError
 
 log = logging.getLogger("storage_node")
 
@@ -83,7 +83,8 @@ class StorageNode:
                  peers: list[str] | None = None, cluster_key: bytes | None = None,
                  heartbeat_interval: float = 2.0, latency_ms: int = 0,
                  idle_timeout: float = 30.0, header_timeout: float = 10.0,
-                 payload_idle_timeout: float = 30.0, shutdown_grace_s: float = 5.0):
+                 payload_idle_timeout: float = 30.0, shutdown_grace_s: float = 5.0,
+                 max_bytes: int = 0):
         if not math.isfinite(shutdown_grace_s) or shutdown_grace_s < 0:
             raise ValueError("shutdown_grace_s must be a nonnegative, finite number of seconds")
         self.shutdown_grace_s = shutdown_grace_s
@@ -91,6 +92,8 @@ class StorageNode:
                             ("payload_idle_timeout", payload_idle_timeout)):
             if not math.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be a positive, finite number of seconds")
+        if isinstance(max_bytes, bool) or not isinstance(max_bytes, int) or max_bytes < 0:
+            raise ValueError("max_bytes must be a nonnegative integer")
         self.idle_timeout = idle_timeout
         self.header_timeout = header_timeout
         self.payload_idle_timeout = payload_idle_timeout
@@ -103,7 +106,7 @@ class StorageNode:
         self.cluster_key = cluster_key
         self.heartbeat_interval = heartbeat_interval
         self.latency_ms = latency_ms
-        self.store = ChunkStore(data_dir)
+        self.store = ChunkStore(data_dir, max_bytes=max_bytes)
         self.offline = False
         self.started = time.time()
         self.metrics: Counter = Counter()
@@ -300,7 +303,11 @@ class StorageNode:
             if sha256(data) != req.key:
                 self.metrics["hash_mismatch"] += 1
                 return self._reply(req, Status.HASH_MISMATCH)
-            created = await loop.run_in_executor(None, self.store.put, key_hex, data)
+            try:
+                created = await loop.run_in_executor(None, self.store.put, key_hex, data)
+            except StorageFullError:
+                self.metrics["insufficient_storage"] += 1
+                return self._reply(req, Status.INSUFFICIENT_STORAGE)
             stored_on = [self.node_id]
             failed = []
             if targets:
@@ -369,6 +376,9 @@ class StorageNode:
             "udp": self.udp_endpoint,
             "chunks": self.store.count,
             "bytes": self.store.bytes_used,
+            "max_bytes": self.store.max_bytes,
+            "free_bytes": self.store.free_bytes,
+            "full": self.store.is_full,
             "uptime_s": round(time.time() - self.started, 1),
             "offline": self.offline,
             "latency_ms": self.latency_ms,
@@ -451,7 +461,10 @@ class StorageNode:
                 status, ctype, body = "200 OK", "application/json", json.dumps(self.stats(), indent=2).encode()
             elif path == "/metrics":
                 lines = [f'blockshare_node_chunks{{node="{self.node_id}"}} {self.store.count}',
-                         f'blockshare_node_bytes{{node="{self.node_id}"}} {self.store.bytes_used}']
+                         f'blockshare_node_bytes{{node="{self.node_id}"}} {self.store.bytes_used}',
+                         f'blockshare_node_max_bytes{{node="{self.node_id}"}} {self.store.max_bytes}']
+                if self.store.free_bytes is not None:
+                    lines.append(f'blockshare_node_free_bytes{{node="{self.node_id}"}} {self.store.free_bytes}')
                 lines += [f'blockshare_node_{k}{{node="{self.node_id}"}} {v}' for k, v in sorted(self.metrics.items())]
                 status, ctype, body = "200 OK", "text/plain; version=0.0.4", ("\n".join(lines) + "\n").encode()
             else:

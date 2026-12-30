@@ -98,7 +98,10 @@ class StorageController:
         return NodeClient(node.endpoint, settings.CLUSTER_KEY, settings.NODE_TIMEOUT_S)
 
     def writable_nodes(self) -> list[StorageNode]:
-        return [n for n in self.nodes.values() if n.is_active and n.status != StorageNode.STATUS_DOWN]
+        return [
+            n for n in self.nodes.values()
+            if n.is_active and n.status != StorageNode.STATUS_DOWN and not n.is_full
+        ]
 
     def ring(self) -> HashRing:
         return HashRing([n.node_id for n in self.writable_nodes()])
@@ -136,7 +139,10 @@ class StorageController:
                    index: int | None = None) -> set[str]:
         """Store `data` on enough nodes to reach R replicas using a chained PUT pipeline."""
         need = self.r - len(already)
-        pool = [n for n in candidates if n.node_id not in already]
+        pool = [
+            n for n in candidates
+            if n.node_id not in already and (n.free_bytes is None or n.free_bytes >= len(data))
+        ]
         stored: set[str] = set()
         key = bytes.fromhex(key_hex)
         while need > 0 and pool:

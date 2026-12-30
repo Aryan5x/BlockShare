@@ -37,7 +37,7 @@ Every request and response is a **72-byte fixed header** + payload, network byte
 | 4 | 1 | version | 1 |
 | 5 | 1 | opcode | request op; response sets bit `0x80` |
 | 6 | 1 | flags | `0x01 FORWARD` = payload carries a replication list |
-| 7 | 1 | status | `OK, NOT_FOUND, BAD_CHECKSUM, HASH_MISMATCH, UNAUTHORIZED, BAD_REQUEST, SERVER_ERROR, UNAVAILABLE` |
+| 7 | 1 | status | `OK, NOT_FOUND, BAD_CHECKSUM, HASH_MISMATCH, UNAUTHORIZED, BAD_REQUEST, SERVER_ERROR, UNAVAILABLE, INSUFFICIENT_STORAGE` |
 | 8 | 4 | request id | lets a client match responses (multiple requests per connection supported) |
 | 12 | 32 | key | SHA-256 of the chunk = **content address** |
 | 44 | 8 | length | payload length (uint64) → message framing on a byte stream |
@@ -133,6 +133,12 @@ forcibly stop a disk operation already executing in a worker thread, so the
 grace period is not a hard bound on process exit. BSP/1 framing, replication
 semantics, and stored chunks are unchanged. On platforms without asyncio signal
 handlers, Ctrl+C uses the `asyncio.run` cancellation cleanup path.
+
+### Maximum disk usage (`--max-bytes`)
+
+Each storage node can enforce a maximum chunk storage limit using `--max-bytes` or `NODE_MAX_BYTES` (`0` or unset means unlimited; negative values are rejected at startup). Before writing a new chunk, `ChunkStore.put` checks under its lock whether `bytes_used + len(data)` would exceed `max_bytes`; if so, the node rejects the `PUT` with BSP/1 status `8` (`INSUFFICIENT_STORAGE`) without modifying disk. Storing a chunk the node already holds remains idempotent and still succeeds even when the node is at capacity.
+
+In a replication pipeline (`_forward`), a full downstream node returns `INSUFFICIENT_STORAGE`, which the upstream node treats as a failed hop and reports in `failed` alongside partial `stored_on` results. Both `/stats` (and BSP `STATS`) report `max_bytes`, `free_bytes` (`null` when unlimited), and `full`, while Prometheus `/metrics` exports `blockshare_node_max_bytes` and (when capped) `blockshare_node_free_bytes`. During placement, `StorageController` skips nodes known to be full and falls back to the next node on the consistent-hash ring so uploads still reach `R` replicas when enough other nodes have space.
 
 ### Replication pipeline (chain replication)
 

@@ -70,6 +70,7 @@ class Status(enum.IntEnum):
     BAD_REQUEST = 5
     SERVER_ERROR = 6
     UNAVAILABLE = 7
+    INSUFFICIENT_STORAGE = 8
 
 
 # Operations that change state must carry a valid HMAC tag.
